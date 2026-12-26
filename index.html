@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB Jarvis</title>
+<style>
+:root{--bg:#f3f6fc;--card:#fff;--ink:#101a3a;--line:#cbd4ea;--blue:#2845c7;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1430;--card:#172045;--ink:#eef1fb;--line:#2c3765;--blue:#4a63d9;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:700px;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{border-bottom:3px solid #e9a321;padding-bottom:8px}
+input,textarea,button{font:inherit;width:100%;margin:5px 0;padding:11px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{background:var(--blue);color:#fff;border:0;cursor:pointer}
+.msg{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);padding:10px 14px;border-radius:10px;margin:8px 0}
+.you{background:var(--blue);color:#fff;margin-left:40px}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1>GB Jarvis</h1>
+<p id="note" role="status"></p>
+
+<section id="auth">
+  <input id="email" type="email" placeholder="Email" autocomplete="email">
+  <input id="pass" type="password" placeholder="Password (8 or more characters)">
+  <button id="in">Sign in</button>
+  <button id="up">Create account</button>
+  <button id="forgot">Forgot password</button>
+</section>
+
+<section id="reset" hidden>
+  <input id="newpass" type="password" placeholder="New password">
+  <button id="savepass">Save new password</button>
+</section>
+
+<section id="chat" hidden>
+  <button id="out">Sign out</button>
+  <div id="list"></div>
+  <textarea id="q" rows="3" maxlength="8000" placeholder="Ask GB Jarvis"></textarea>
+  <button id="send">Send</button>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// CHANGE THESE TWO LINES (from your Supabase project settings)
+const SUPABASE_URL = "https://ujtebhyrmwuouwqjbmss.supabase.co";
+const SUPABASE_KEY = "sb_publishable_5m25PBtihASBuh9dYaOB0A_YO28emCi";
+
+const $ = id => document.getElementById(id);
+const say = text => $("note").textContent = text;
+let db, history = [], recovering = false;
+
+function show(id) {
+  ["auth", "reset", "chat"].forEach(s => $(s).hidden = s !== id);
+}
+function add(text, who) {
+  const d = document.createElement("div");
+  d.className = "msg " + who;
+  d.textContent = text;
+  $("list").append(d);
+  d.scrollIntoView();
+  return d;
+}
+const login = () => ({ email: $("email").value.trim(), password: $("pass").value });
+const here = location.origin + location.pathname;
+
+if (SUPABASE_URL.startsWith("PASTE")) {
+  say("Add your Supabase URL and key in index.html first.");
+} else {
+  db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  db.auth.onAuthStateChange((event, session) => {
+    if (event === "PASSWORD_RECOVERY") recovering = true;
+    if (!session) { history = []; $("list").textContent = ""; }
+    show(recovering ? "reset" : session ? "chat" : "auth");
+  });
+}
+
+$("in").onclick = async () => {
+  const { error } = await db.auth.signInWithPassword(login());
+  say(error ? error.message : "");
+};
+$("up").onclick = async () => {
+  const { error } = await db.auth.signUp({ ...login(), options: { emailRedirectTo: here } });
+  say(error ? error.message : "Check your email to confirm your account.");
+};
+$("forgot").onclick = async () => {
+  const { error } = await db.auth.resetPasswordForEmail(login().email, { redirectTo: here });
+  say(error ? error.message : "If that account exists, a reset email is on its way.");
+};
+$("savepass").onclick = async () => {
+  const { error } = await db.auth.updateUser({ password: $("newpass").value });
+  if (error) return say(error.message);
+  recovering = false;
+  say("Password saved.");
+  show("chat");
+};
+$("out").onclick = () => db.auth.signOut();
+
+$("send").onclick = async () => {
+  const q = $("q").value.trim();
+  if (!q) return;
+  $("send").disabled = true;
+  say("");
+  history.push({ role: "user", content: q });
+  const mine = add(q, "you"), wait = add("Thinking…", "");
+  const messages = history.slice(-11).map(m => ({ role: m.role, content: m.content.slice(0, 8000) }));
+  const { data, error } = await db.functions.invoke("chat", { body: { messages } });
+  if (error) {
+    const info = await error.context?.json?.().catch(() => null);
+    say(info?.error || "Could not reach GB Jarvis. Try again.");
+    history.pop(); mine.remove(); wait.remove();
+  } else {
+    wait.textContent = data.text;
+    history.push({ role: "assistant", content: data.text });
+    $("q").value = "";
+  }
+  $("send").disabled = false;
+};
+</script>
+</body>
+</html>
